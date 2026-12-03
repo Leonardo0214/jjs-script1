@@ -1,8 +1,8 @@
 -- language: Luau | executor: Delta (mobile) | game: Jujutsu Shenanigans
--- lock-on suave + auto block com timing humano | client-side only
+-- auto-aim por proximidade + auto block | mobile-native | client-side only
 
 local b=function(s)local r=""for i=1,#s do r=r..string.char(string.byte(s,i)~0x5A)end return r end
-local S={b("\x19\x27\x3B\x27\x33\x37"),b("\x1D\x2F\x3D"),b("\x17\x26\x38\x33\x2B\x37\x2B\x33\x38"),b("\x08\x3F\x3B\x25\x37\x37\x1E\x3B\x3D\x37\x38\x2B\x38"),b("\x11\x3F\x3B\x25\x37")}
+local S={b("\x19\x27\x3B\x27\x33\x37"),b("\x1D\x2F\x3D"),b("\x17\x26\x38\x33\x2B\x37\x2B\x33\x38"),b("\x08\x3F\x3B\x25\x37\x37\x1E\x3B\x3D\x37\x38\x2B\x38")}
 
 local _P=game:GetService(S[1])
 local _R=game:GetService(S[2].."Service")
@@ -12,19 +12,32 @@ local _cam=workspace.CurrentCamera
 local _vim=game:GetService("VirtualInputManager")
 
 local _c={
-    [1]=true,   -- lock-on enabled
-    [2]=120,    -- FOV (pixels)
-    [3]=Enum.KeyCode.Q,   -- lock-on toggle
-    [4]=0.16,   -- smoothness
-    [5]="Head", -- aim part
-    [6]=true,   -- auto block enabled
-    [7]=0.17,   -- block reaction min (segundos)
-    [8]=0.29,   -- block reaction max
-    [9]=Enum.KeyCode.F    -- block key
+    [1]=true,   -- auto-aim enabled
+    [2]=180,    -- FOV pixels
+    [3]=0.12,   -- smoothness (menor = mais suave)
+    [4]="Head", -- parte do corpo
+    [5]=true,   -- auto block enabled
+    [6]=0.17,   -- reaction min
+    [7]=0.29,   -- reaction max
+    [8]=Enum.KeyCode.F -- block key
 }
 
 local _lk=nil
 local _bl=false
+local _enabled=true
+
+-- toggle por toque duplo na tela
+local _lastTap=0
+local _uis=_U
+_uis.TouchTap:Connect(function(positions)
+    local now=tick()
+    if now-_lastTap<0.35 then
+        _enabled=not _enabled
+        _lk=nil
+        print(_enabled and "[silent] ativo" or "[silent] pausado")
+    end
+    _lastTap=now
+end)
 
 local function _gc(p) return p and p.Character end
 local function _gr(c) return c and c:FindFirstChild("HumanoidRootPart") end
@@ -49,13 +62,14 @@ local function _sd(pos)
     return(sp-_sc()).Magnitude
 end
 
+-- pega inimigo mais próximo do centro da tela automaticamente
 local function _ce()
     local bst,bd=nil,1e9
     for _,p in ipairs(_P:GetPlayers()) do
         if p==_lp then continue end
         if not _ia(p) then continue end
         local c=_gc(p) if not c then continue end
-        local pt=c:FindFirstChild(_c[5]) or _gr(c)
+        local pt=c:FindFirstChild(_c[4]) or _gr(c)
         if not pt then continue end
         local d=_sd(pt.Position)
         if d<_c[2] and d<bd then bst=p bd=d end
@@ -63,31 +77,30 @@ local function _ce()
     return bst
 end
 
--- toggle lock-on
-_U.InputBegan:Connect(function(inp,gpe)
-    if gpe then return end
-    if inp.KeyCode==_c[3] then
-        _lk=_lk and nil or _ce()
-    end
-end)
-
--- suaviza câmera pro alvo
+-- auto-aim via CFrame da câmera — funciona em mobile sem mouse
 _R.RenderStepped:Connect(function()
-    if not _c[1] then return end
+    if not _c[1] or not _enabled then return end
+
+    -- atualiza alvo a cada frame
+    _lk=_ce()
     if not _lk then return end
     if not _ia(_lk) then _lk=nil return end
+
     local c=_gc(_lk) if not c then _lk=nil return end
-    local pt=c:FindFirstChild(_c[5]) or _gr(c)
+    local pt=c:FindFirstChild(_c[4]) or _gr(c)
     if not pt then return end
-    local tsp=_ws(pt.Position) if not tsp then return end
-    local ctr=_sc()
-    local dx=(tsp.X-ctr.X)*_c[4]
-    local dy=(tsp.Y-ctr.Y)*_c[4]
-    _vim:SendMouseMoveEvent(dx,dy,workspace)
+
+    local targetPos=pt.Position
+    local camPos=_cam.CFrame.Position
+
+    -- direção suavizada pro alvo
+    local targetCF=CFrame.lookAt(camPos,targetPos)
+    _cam.CFrame=_cam.CFrame:Lerp(targetCF,_c[3])
 end)
 
+-- auto block
 local function _hd()
-    return _c[7]+math.random()*(_c[8]-_c[7])
+    return _c[6]+math.random()*(_c[7]-_c[6])
 end
 
 local _atk={
@@ -97,7 +110,7 @@ local _atk={
 }
 
 _R.Heartbeat:Connect(function()
-    if not _c[6] then return end
+    if not _c[5] or not _enabled then return end
     local mc=_gc(_lp) if not mc then return end
     local mr=_gr(mc) if not mr then return end
     for _,p in ipairs(_P:GetPlayers()) do
@@ -118,9 +131,9 @@ _R.Heartbeat:Connect(function()
             if hit and not _bl then
                 task.delay(_hd(),function()
                     _bl=true
-                    _vim:SendKeyEvent(true,_c[9],false,game)
+                    _vim:SendKeyEvent(true,_c[8],false,game)
                     task.wait(0.14+math.random()*0.09)
-                    _vim:SendKeyEvent(false,_c[9],false,game)
+                    _vim:SendKeyEvent(false,_c[8],false,game)
                     task.wait(0.08)
                     _bl=false
                 end)
@@ -130,4 +143,4 @@ _R.Heartbeat:Connect(function()
     end
 end)
 
-print("[silent] carregado | lock-on: Q | auto-block: F")
+print("[silent] carregado | duplo toque = toggle | auto-aim + auto-block ativos")
